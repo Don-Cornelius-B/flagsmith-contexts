@@ -121,6 +121,39 @@ def test_health_endpoint(setup_client):
     assert response.json()["cache_entries"] == 3
 
 
+def test_cors_allows_vite_development_origin(setup_client):
+    client, _, _ = setup_client
+
+    response = client.options(
+        "/v1/evaluate",
+        headers={
+            "Origin": "http://127.0.0.1:5173",
+            "Access-Control-Request-Method": "POST",
+            "Access-Control-Request-Headers": "content-type",
+        },
+    )
+
+    assert response.status_code == 200
+    assert response.headers["access-control-allow-origin"] == "http://127.0.0.1:5173"
+    assert "POST" in response.headers["access-control-allow-methods"]
+
+
+def test_cors_rejects_unconfigured_origin(setup_client):
+    client, _, _ = setup_client
+
+    response = client.options(
+        "/v1/evaluate",
+        headers={
+            "Origin": "https://untrusted.invalid",
+            "Access-Control-Request-Method": "POST",
+            "Access-Control-Request-Headers": "content-type",
+        },
+    )
+
+    assert response.status_code == 400
+    assert "access-control-allow-origin" not in response.headers
+
+
 def test_evaluate_endpoint(setup_client):
     client, engine, _ = setup_client
 
@@ -313,10 +346,24 @@ def test_create_app_from_env_wires_context_engine(monkeypatch):
     app.state.context_engine.sdk_client.close()
 
 
+def test_create_app_from_env_accepts_server_key(monkeypatch):
+    from flagsmith_contexts import ContextFlagsmith
+    from flagsmith_contexts import server
+
+    monkeypatch.setattr("dotenv.load_dotenv", lambda *a, **k: False)
+    monkeypatch.delenv("FLAGSMITH_ENV_KEY", raising=False)
+    monkeypatch.setenv("FLAGSMITH_SERVER_KEY", "test-server-key")
+
+    app = server.create_app_from_env()
+    assert isinstance(app.state.context_engine, ContextFlagsmith)
+    app.state.context_engine.sdk_client.close()
+
+
 def test_create_app_from_env_requires_env_key(monkeypatch):
     from flagsmith_contexts import server
 
     monkeypatch.setattr("dotenv.load_dotenv", lambda *a, **k: False)
     monkeypatch.delenv("FLAGSMITH_ENV_KEY", raising=False)
+    monkeypatch.delenv("FLAGSMITH_SERVER_KEY", raising=False)
     with pytest.raises(RuntimeError):
         server.create_app_from_env()

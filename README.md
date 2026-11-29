@@ -175,7 +175,7 @@ client.ping()                # True if Flagsmith is reachable
 uvicorn --factory flagsmith_contexts.server:create_app_from_env --port 8080
 ```
 
-`create_app_from_env()` reads `.env` / environment (`FLAGSMITH_ENV_KEY`, `FLAGSMITH_API_URL`, `FLAGSMITH_WEBHOOK_SECRET`) and wires a `ContextFlagsmith` engine plus its cache. To embed it in your own process, use `create_app(engine=client, cache=client.cache, webhook_secret=...)`.
+`create_app_from_env()` reads `.env` / environment (`FLAGSMITH_ENV_KEY` or `FLAGSMITH_SERVER_KEY`, `FLAGSMITH_API_URL`, `FLAGSMITH_WEBHOOK_SECRET`) and wires a `ContextFlagsmith` engine plus its cache. `FLAGSMITH_ENV_KEY` takes precedence when both server-key names are set. To embed it in your own process, use `create_app(engine=client, cache=client.cache, webhook_secret=...)`.
 
 The responses below were captured from a live run against local Flagsmith OSS.
 
@@ -276,7 +276,7 @@ flagsmith-contexts/
 
 ## Verification
 
-**93 tests: 88 unit + 5 live integration, all passing.** The live suite runs against Flagsmith OSS v2.294.0 at `http://localhost:8000/api/v1/` and verifies:
+**94 tests: 89 unit + 5 live integration, all passing.** The live suite runs against Flagsmith OSS v2.294.0 at `http://localhost:8000/api/v1/` and verifies:
 
 - `sso_login` is inherited by `user:don` from `org:acme_corp` (`TARGETING_MATCH`) even though the user layer alone evaluates to `DEFAULT`/off.
 - `user:alice` reuses the cached `global_baseline` + `ctx:org:acme_corp` (`cache_hits >= 2`).
@@ -285,3 +285,47 @@ flagsmith-contexts/
 - `onboarding_completed` is attributed to `org:acme_corp` (routing and the SDK call; delivery depends on the events endpoint, see the note under `POST /v1/events`).
 
 Unit tests replay captured Flagsmith fixtures and cover precedence across a 5-layer chain (`region → org → team → user → session`), the dual-check edge cases, control-arm pinning, stale-if-error fallback, and SDK/REST parsing.
+
+---
+
+## ContextFlagsmith Dashboard
+
+The optional React dashboard in `dashboard/` is a separate Vite application. It uses the existing FastAPI sidecar; no Python evaluation, cache, merger, or provisioning behavior is replaced.
+
+### Start the backend
+
+From the repository root, create a local `.env` and set `FLAGSMITH_ENV_KEY` or `FLAGSMITH_SERVER_KEY` to the server-side Flagsmith environment key and, optionally, `FLAGSMITH_API_URL` (defaults to `http://localhost:8000/api/v1/`). Keep this file local; it is ignored by Git.
+
+```powershell
+.\.venv\Scripts\Activate.ps1
+uvicorn --factory flagsmith_contexts.server:create_app_from_env --host 127.0.0.1 --port 8080
+```
+
+The backend requires Flagsmith OSS to be running. Its API health endpoint is available at `http://localhost:8080/health`.
+
+### Start the frontend
+
+In another terminal:
+
+```powershell
+cd dashboard
+npm install
+npm run dev
+```
+
+Open the Vite URL (normally `http://localhost:5173`). The dashboard defaults to `http://127.0.0.1:8001`; override this with `VITE_API_BASE_URL` when using a different API origin. The Vite `/api` proxy is also available for same-origin development requests and targets port `8001`. The FastAPI sidecar allows only the local Vite origins `http://localhost:5173` and `http://127.0.0.1:5173` by default; configure a comma-separated `CORS_ALLOWED_ORIGINS` value for other trusted frontend origins. Do not put Flagsmith environment keys, admin tokens, or other backend credentials in `VITE_*` variables.
+
+### Dashboard capabilities and API integration
+
+- **Overview:** live `/health` state and a real default-context evaluation; reports per-response cache counters and latency rather than claiming aggregate project statistics.
+- **Feature Flags:** read-only list of flags returned by evaluating the selected default context; individual results include the server's `resolved_by`, reason, and experiment bucketing metadata.
+- **Context Explorer:** edits organization, team, and user IDs/traits and submits the actual context chain to `POST /v1/evaluate`.
+- **Experiments:** evaluates `onboarding_flow` for multiple users with organization-level bucketing through `POST /v1/evaluate`; assignments are never generated in the browser.
+- **Cache Analytics:** makes two sequential real evaluations and compares their returned cache counters. Browser timing is shown separately from backend evaluation latency.
+- **Event Attribution:** submits `onboarding_completed` and the selected context to `POST /v1/events`, displaying the actual response.
+
+The current sidecar does not expose a feature catalog or toggle operations, experiment weights/configuration, conversion-event history, or aggregate evaluation metrics. Accordingly, the dashboard is read-only for flags, reports unavailable data as such, and makes no synthetic evaluation or event-success claims. `/health` indicates whether the engine is configured; upstream Flagsmith reachability is only established when an evaluation succeeds. A backward-compatible server-side environment fallback accepts `FLAGSMITH_SERVER_KEY` as well as `FLAGSMITH_ENV_KEY`; no evaluation routes or behavior changed.
+
+### Screenshots
+
+_Screenshots can be added here._

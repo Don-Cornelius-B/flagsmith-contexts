@@ -13,6 +13,7 @@ from fastapi import (
     HTTPException,
     Request,
 )
+from fastapi.middleware.cors import CORSMiddleware
 
 from .cache import verify_webhook_signature
 from .schemas import (
@@ -51,6 +52,21 @@ def create_app(
         title="Flagsmith Context Engine",
         description="Multi-Tenant Context Evaluation HTTP Sidecar",
         version="1.0.0",
+    )
+    cors_origins = [
+        origin.strip()
+        for origin in os.getenv(
+            "CORS_ALLOWED_ORIGINS",
+            "http://localhost:5173,http://127.0.0.1:5173",
+        ).split(",")
+        if origin.strip()
+    ]
+    app.add_middleware(
+        CORSMiddleware,
+        allow_origins=cors_origins,
+        allow_credentials=False,
+        allow_methods=["GET", "POST"],
+        allow_headers=["Accept", "Content-Type"],
     )
 
     app.state.context_engine = engine
@@ -193,7 +209,7 @@ def create_app(
 def create_app_from_env() -> FastAPI:
     """Build a fully wired sidecar from environment variables (and `.env`).
 
-    Reads FLAGSMITH_ENV_KEY (required), FLAGSMITH_API_URL and
+    Reads FLAGSMITH_ENV_KEY (or FLAGSMITH_SERVER_KEY), FLAGSMITH_API_URL and
     FLAGSMITH_WEBHOOK_SECRET. Intended for:
         uvicorn --factory flagsmith_contexts.server:create_app_from_env
     """
@@ -203,9 +219,11 @@ def create_app_from_env() -> FastAPI:
     from .client import ContextFlagsmith
 
     load_dotenv()
-    env_key = os.getenv("FLAGSMITH_ENV_KEY")
+    env_key = os.getenv("FLAGSMITH_ENV_KEY") or os.getenv("FLAGSMITH_SERVER_KEY")
     if not env_key:
-        raise RuntimeError("FLAGSMITH_ENV_KEY must be set to start the sidecar")
+        raise RuntimeError(
+            "FLAGSMITH_ENV_KEY or FLAGSMITH_SERVER_KEY must be set to start the sidecar"
+        )
 
     client = ContextFlagsmith(
         env_key,
