@@ -66,16 +66,11 @@ docker compose -f infra/docker-compose.yml up -d
 curl -s -o /dev/null -w "%{http_code}\n" http://localhost:8000/health   # → 200
 ```
 
-Open `http://localhost:8000` and register; registration without an invite is enabled. Then create a project and configure its environment:
+Open `http://localhost:8000` and register (no invite needed). Create a project named **`ToggleWars`**, then copy three credentials:
+- the environment's client-side key and server-side key (Environment → Settings → Keys);
+- an Admin API token (Organisation → API Keys).
 
-| Feature | Type | Configuration |
-|---|---|---|
-| `sso_login` | Standard | Off by default. Segment `enterprise_plan` (`plan == "enterprise"`) overrides it to **on**. |
-| `onboarding_flow` | Multivariate | Enabled. Control value `classic`, variant `guided_ai` at 50%. |
-
-Copy the environment's **Client-side Environment Key** (Environment → Settings → Keys).
-
-### 2. Install and configure
+### 2. Install, configure, and run the demo
 
 ```bash
 python -m venv .venv
@@ -83,15 +78,43 @@ source .venv/bin/activate            # PowerShell: .\.venv\Scripts\Activate.ps1
 pip install -e ".[dev]"
 ```
 
-Create `.env` in the repo root:
+Create `.env` in the repo root (`cp .env.example .env`, then fill in the keys):
 
 ```dotenv
 FLAGSMITH_API_URL=http://localhost:8000/api/v1/
-FLAGSMITH_ENV_KEY=<your environment key>
-FLAGSMITH_WEBHOOK_SECRET=demo_secret
+FLAGSMITH_ENVIRONMENT_KEY=<client-side environment key>   # seed_demo.py provisioning
+FLAGSMITH_ADMIN_TOKEN=<admin API token>                   # seed_demo.py provisioning
+FLAGSMITH_SERVER_KEY=ser.<server-side key>                # seed_demo.py simulation
+FLAGSMITH_ENV_KEY=ser.<server-side key>                   # sidecar + live tests
+FLAGSMITH_WEBHOOK_SECRET=demo_secret                      # sidecar webhook HMAC
 ```
 
-> `demo/seed_demo.py --simulate`, which seeds the features above automatically and runs a simulated experiment, will land with the `feat/sidecar-cache-demo` merge. Until then, use the manual setup above.
+Run the one-command walkthrough:
+
+```bash
+python demo/seed_demo.py              # provision + simulate (first run)
+python demo/seed_demo.py --simulate   # simulate only (re-runs; skips provisioning)
+```
+
+Provisioning is idempotent and goes through the Flagsmith Admin API, so manual UI setup is optional. It creates or reuses:
+- `sso_login` (Standard, off by default);
+- the `enterprise_plan` segment (`plan == "enterprise"`) and its override turning `sso_login` on;
+- `onboarding_flow` (Multivariate, variants `classic` / `guided_ai` at 50/50) and its experiment.
+
+The simulation evaluates `org:acme_corp → team:engineering → user:don` twice, then shows the account-level experiment assignment and an attributed conversion. Captured live:
+
+```
+FIRST EVALUATION
+│ onboarding_flow │ True │ classic │ org:acme_corp │ STATIC                                   │
+│ sso_login       │ True │ None    │ org:acme_corp │ TARGETING_MATCH; segment=enterprise_plan │
+Cache hits: 0  Cache misses: 4  Evaluation: 194.25 ms
+
+SECOND EVALUATION (CACHE)
+Cache hits: 4  Cache misses: 0  Evaluation: 0.12 ms
+
+CONVERSION EVENT TRACKING
+│ Attributed To │ org:acme_corp │
+```
 
 ### 3. Run the tests
 
@@ -192,10 +215,10 @@ curl -s -X POST localhost:8080/v1/events -H 'Content-Type: application/json' -d 
   "bucketing_context": "org",
   "value": 1
 }'
-# {"status":"tracked","attributed_to":"org","event_name":"onboarding_completed"}
+# {"status":"tracked","attributed_to":"org:acme_corp","event_name":"onboarding_completed"}
 ```
 
-> The engine routes the event to identity `ctx:org:acme_corp`. The HTTP response currently echoes the bare `bucketing_context` (`"org"`). Passing through the engine's `"org:acme_corp"` is part of the pending sidecar merge.
+> The sidecar returns the engine's own `TrackEventResponse`; the event is routed to identity `ctx:org:acme_corp`.
 >
 > **Self-hosted event delivery:** SDK 6.6.0 sends events to `EventProcessorConfig.events_api_url`, which defaults to Flagsmith's hosted events API rather than your `api_url`. A self-hosted environment key is refused there (`403`). For local OSS, pass `event_processor_config=EventProcessorConfig(events_api_url=...)` pointing at an events endpoint that accepts your key.
 
@@ -226,13 +249,15 @@ Status codes: `422` for an invalid context chain (empty chain, duplicate `(kind,
 ```
 flagsmith-contexts/
 ├── pyproject.toml                 # setuptools, Python >=3.11, [dev] extra, `integration` marker
+├── .env.example
 ├── infra/
 │   ├── docker-compose.yml         # flagsmith/flagsmith:latest + postgres:15.5-alpine
 │   ├── start-flagsmith.ps1
 │   └── stop-flagsmith.ps1
 ├── scripts/
 │   └── verify_flagsmith_contract.py   # captures live REST fixtures
-├── demo/                          # seed_demo.py (pending feat/sidecar-cache-demo merge)
+├── demo/
+│   └── seed_demo.py               # Admin-API provisioning + Rich simulation (--simulate)
 ├── src/flagsmith_contexts/
 │   ├── schemas.py                 # frozen Pydantic v2 contracts + CacheBackend protocol
 │   ├── cache.py                   # TieredContextCache, verify_webhook_signature
