@@ -25,7 +25,7 @@ pytestmark = pytest.mark.integration
 
 load_dotenv(Path(__file__).resolve().parents[1] / ".env")
 
-ENV_KEY = os.getenv("FLAGSMITH_ENVIRONMENT_KEY")
+ENV_KEY = os.getenv("FLAGSMITH_ENVIRONMENT_KEY") or os.getenv("FLAGSMITH_ENV_KEY")
 API_URL = os.getenv("FLAGSMITH_API_URL") or "http://localhost:8000/api/v1/"
 WEBHOOK_SECRET = "test_secret"
 ORG = "org:acme_corp"
@@ -42,7 +42,7 @@ def _server_up() -> bool:
 @pytest.fixture(scope="module")
 def client():
     if not ENV_KEY:
-        pytest.skip("FLAGSMITH_ENVIRONMENT_KEY is not set; skipping live integration tests")
+        pytest.skip("FLAGSMITH_ENVIRONMENT_KEY / FLAGSMITH_ENV_KEY is not set; skipping live integration tests")
     if not _server_up():
         pytest.skip(f"Flagsmith is not reachable at {API_URL}; run .\\infra\\start-flagsmith.ps1")
     c = ContextFlagsmith(ENV_KEY, api_url=API_URL)
